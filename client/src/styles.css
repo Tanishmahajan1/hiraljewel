@@ -2590,3 +2590,17 @@ body { background: radial-gradient(circle at 75% -10%, rgba(201,162,74,.10), tra
 @media (max-width: 720px) {
   .site-header { column-gap: 10px; padding-top: 10px; padding-bottom: 10px; }
 }
+
+/* Admin security panel */
+.security-grid { margin-top: 25px }
+.security-required { max-width: 520px; margin: 0 auto; display: grid; gap: 18px }
+.security-form small { line-height: 1.5 }
+.session-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #e3dacf }
+.session-row b, .session-row span, .session-row small { display: block }
+.session-row span, .session-row small { font-size: 11px; color: #777; margin-top: 4px }
+.session-row button, .session-actions button { font-size: 10px; text-transform: uppercase; padding: 9px 12px; border: 1px solid #c7bdb1 }
+.session-row .danger, .session-actions .danger { color: var(--danger) }
+.session-current { font-style: normal; color: var(--gold); font-weight: 400 }
+.session-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px }
+.session-actions button:disabled { opacity: .45; cursor: not-allowed }
+@media(max-width:850px) { .security-grid { grid-template-columns: 1fr } }

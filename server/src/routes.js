@@ -1,8 +1,9 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
-import { store } from './store.js';
-import { createToken, requireAuth } from './auth.js';
+import { store, BCRYPT_ROUNDS, AdminNotConfiguredError } from './store.js';
+import { clearSessionCookie, clientIp, createSession, getSessionToken, hashToken, requireAuth, requireSameOrigin, requireSession } from './auth.js';
+import { isWeakPassword, passwordProblems } from './config.js';
 
 const router = express.Router();
 // Express 4 doesn't forward rejected promises from async handlers, so pass them to the error handler.
@@ -61,8 +62,110 @@ async function getMarketRates() {
 }
 router.get('/market/prices', async (_req,res)=>{ if(marketCache.data&&Date.now()<marketCache.expiresAt)return res.json(marketCache.data); try{const data=await getMarketRates(); marketCache={data,expiresAt:Date.now()+5*60000}; res.json(data);}catch(e){console.error(e);res.status(503).json({message:'Gold and silver rates are temporarily unavailable'});} });
 
-router.post('/auth/login', async (req,res)=>{ const {username,password}=req.body||{}; const admin=await store.findAdmin(username); if(!admin||!bcrypt.compareSync(password||'',admin.password_hash))return res.status(401).json({message:'Invalid username or password'}); res.json({token:createToken(admin),admin:{id:admin.id,username:admin.username}}); });
-router.get('/auth/me',requireAuth,(req,res)=>res.json({admin:req.admin}));
+// ---- Admin authentication ----
+// Compared against when the username does not exist, so response time does not reveal valid usernames.
+const DUMMY_HASH = '$2a$12$dM8O5LIGPb7VTDpUd.y.LOdvnJ.iqqFn1vlSgz8W7SBdWnbs7FKLu';
+const loginRules = (ip, user) => [
+  { key: `ipuser:${ip}:${user}`, max: 5, windowSeconds: 15 * 60, lockSeconds: 15 * 60 },
+  { key: `ip:${ip}`, max: 20, windowSeconds: 15 * 60, lockSeconds: 30 * 60 },
+  { key: `user:${user}`, max: 50, windowSeconds: 60 * 60, lockSeconds: 30 * 60 }
+];
+function tooMany(res, until) {
+  const seconds = Math.max(1, Math.ceil((until.getTime() - Date.now()) / 1000));
+  res.setHeader('Retry-After', String(seconds));
+  const minutes = Math.ceil(seconds / 60);
+  return res.status(429).json({ message: `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`, retryAfter: seconds });
+}
+const adminView = admin => ({ id: admin.id, username: admin.username });
+
+router.post('/auth/login', requireSameOrigin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const { username, password } = req.body || {};
+  if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password || username.length > 100 || password.length > 200) {
+    return res.status(400).json({ message: 'Enter your username and password.' });
+  }
+  const user = username.trim().toLowerCase();
+  const rules = loginRules(clientIp(req), user);
+  const keys = rules.map(r => r.key);
+  const lockedUntil = await store.getLockout(keys);
+  if (lockedUntil) return tooMany(res, lockedUntil);
+
+  let admin;
+  try { admin = await store.findAdmin(username); }
+  catch (e) {
+    if (e instanceof AdminNotConfiguredError) return res.status(503).json({ message: 'Admin login is not set up yet. Set a strong ADMIN_PASSWORD environment variable and redeploy.' });
+    throw e;
+  }
+  const valid = await bcrypt.compare(password, admin?.password_hash || DUMMY_HASH);
+  if (!admin || !valid) {
+    await store.recordLoginFailure(rules);
+    const nowLocked = await store.getLockout(keys);
+    if (nowLocked) return tooMany(res, nowLocked);
+    return res.status(401).json({ message: 'Invalid username or password' });
+  }
+
+  await store.clearLoginFailures([keys[0]]);
+  const passwordChangeRequired = admin.mustChangePassword || isWeakPassword(password, admin.username);
+  if (passwordChangeRequired && !admin.mustChangePassword) await store.setMustChangePassword(admin.id, true);
+  const previous = getSessionToken(req);
+  if (previous) await store.revokeSessionByHash(hashToken(previous));
+  await createSession(req, res, admin);
+  res.json({ admin: adminView(admin), passwordChangeRequired });
+});
+
+router.get('/auth/me', requireSession, (req, res) => res.json({ admin: adminView(req.admin), passwordChangeRequired: req.admin.mustChangePassword }));
+
+// Ends the current session. Works even when the session is already gone.
+router.post('/auth/logout', requireSameOrigin, async (req, res) => {
+  const token = getSessionToken(req);
+  if (token) await store.revokeSessionByHash(hashToken(token));
+  clearSessionCookie(res);
+  res.json({ success: true });
+});
+
+// Signs the admin out on every device, including this one.
+router.post('/auth/logout-all', requireSession, async (req, res) => {
+  const revoked = await store.revokeSessions(req.admin.id);
+  clearSessionCookie(res);
+  res.json({ success: true, revoked });
+});
+
+router.get('/auth/sessions', requireSession, async (req, res) => {
+  const sessions = await store.listSessions(req.admin.id);
+  res.json(sessions.map(s => ({ ...s, current: s.id === req.session.id })));
+});
+
+router.delete('/auth/sessions/:id', requireSession, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0 || !await store.revokeSession(req.admin.id, id)) return res.status(404).json({ message: 'Session not found' });
+  if (id === req.session.id) clearSessionCookie(res);
+  res.json({ success: true, current: id === req.session.id });
+});
+
+router.post('/auth/password', requireSession, async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
+    return res.status(400).json({ message: 'Enter your current and new password.' });
+  }
+  const rule = [{ key: `pwchange:${req.admin.id}`, max: 5, windowSeconds: 15 * 60, lockSeconds: 15 * 60 }];
+  const lockedUntil = await store.getLockout([rule[0].key]);
+  if (lockedUntil) return tooMany(res, lockedUntil);
+
+  const admin = await store.getAdminById(req.admin.id);
+  if (!admin || currentPassword.length > 200 || !await bcrypt.compare(currentPassword, admin.password_hash)) {
+    await store.recordLoginFailure(rule);
+    return res.status(400).json({ message: 'Current password is incorrect.', field: 'currentPassword' });
+  }
+  const problems = passwordProblems(newPassword, admin.username);
+  if (newPassword === currentPassword) problems.push('Choose a password different from the current one.');
+  if (problems.length) return res.status(400).json({ message: problems.join(' '), problems, field: 'newPassword' });
+
+  await store.clearLoginFailures([rule[0].key]);
+  // Revoke every session (other devices and this one) and start a fresh session here.
+  await store.updateAdminPassword(admin.id, await bcrypt.hash(newPassword, BCRYPT_ROUNDS));
+  await createSession(req, res, admin);
+  res.json({ success: true, message: 'Password changed. All other devices have been signed out.' });
+});
 
 router.get('/products',async (_req,res)=>res.json(await store.getProducts()));
 router.get('/products/:id',async (req,res)=>{const p=await store.getProduct(req.params.id); if(!p)return res.status(404).json({message:'Product not found'}); res.json(p);});
