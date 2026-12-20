@@ -41,9 +41,19 @@ async function getIBJARates() {
   if(!response.ok) throw new Error(`IBJA returned ${response.status}`);
   const html=await response.text();
   const pick = id => { const m=html.match(new RegExp(`id="${id}"[^>]*>([^<]*)<`)); return parseMoney(m?.[1]); };
-  const gold=pick('lblGold999_PM')||pick('lblGold999_AM'), silver=pick('lblSilver999_PM')||pick('lblSilver999_AM');
+  let gold=pick('lblGold999_PM')||pick('lblGold999_AM'), silver=pick('lblSilver999_PM')||pick('lblSilver999_AM');
+  let rateDate=new Date().toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'});
+  if(!gold || !silver) {
+    // On weekends and holidays IBJA publishes no daily rate; use the last published rate from its history data.
+    const history = id => { const m=html.match(new RegExp(`id="${id}"[^>]*value="([^"]*)"`)); try { return m ? JSON.parse(m[1].replace(/&quot;/g,'"').replace(/&amp;/g,'&')) : null; } catch { return null; } };
+    const g=history('HdnGold'), sv=history('HdnSilver');
+    const last = arr => Array.isArray(arr) && arr.length ? Number(arr[arr.length-1]) : null;
+    gold = gold || last(g?.purity999); silver = silver || last(sv?.silverRate);
+    const date = g?.labels?.[g.labels.length-1] || sv?.labels?.[sv.labels.length-1];
+    if(date) rateDate = `last published ${date}`;
+  }
   if(!gold || !silver) throw new Error('Could not parse IBJA Gold/Silver');
-  return { gold:{inrPer10g:Math.round(gold)}, silver:{inrPerKg:Math.round(silver)}, rateDate:new Date().toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'}), source:'IBJA · India benchmark reference', note:'Gold 999 per 10g and Silver 999 per kg. Reference rates exclude GST, making charges and wastage.' };
+  return { gold:{inrPer10g:Math.round(gold)}, silver:{inrPerKg:Math.round(silver)}, rateDate, source:'IBJA · India benchmark reference', note:'Gold 999 per 10g and Silver 999 per kg. Reference rates exclude GST, making charges and wastage.' };
 }
 async function getMarketRates() {
   try { return await getAIBRates(); }

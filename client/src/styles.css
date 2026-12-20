@@ -2444,10 +2444,12 @@ body { background: radial-gradient(circle at 75% -10%, rgba(201,162,74,.10), tra
     position: sticky;
   }
   /* Rates get their own full-width row; Bag lives inside the hamburger menu. */
-  .site-header .header-right { grid-column: 1 / -1; grid-row: 2; padding-right: 0; justify-content: center; padding-bottom: 8px; }
-  .header-right .social-icons, .header-right .bag { display: none !important; }
-  .header-right .metal-ticker { display: grid !important; width: 100%; min-width: 0; grid-template-columns: 1fr 1fr; }
-  .header-right .metal-ticker small { grid-column: 1 / -1; }
+  /* Mobile: hide the bullion rates and show a compact bag icon with item count next to the menu. */
+  .site-header .header-right { grid-column: 2; grid-row: 1; padding-right: 0; padding-bottom: 0; justify-content: flex-end; align-self: center; }
+  .header-right .social-icons, .header-right .metal-ticker { display: none !important; }
+  .header-right .bag { display: inline-flex !important; min-width: 0; width: 38px; height: 38px; padding: 0; border: 1px solid rgba(212, 175, 55, .45); border-radius: 6px; color: var(--gold-soft, #d4af37); }
+  .header-right .bag .bag-label { display: none; }
+  .header-right .bag .bag-count { position: absolute; top: -6px; right: -6px; margin: 0; }
 
   .mobile-menu-toggle {
     grid-column: 3;
@@ -2507,4 +2509,84 @@ body { background: radial-gradient(circle at 75% -10%, rgba(201,162,74,.10), tra
   }
   .site-header nav .mobile-menu-extras .social-icons { display: flex !important; gap: 10px; }
   .site-header nav .mobile-menu-extras a { border-bottom: 0; padding: 0; }
+}
+
+/* Bag link with icon and item count badge */
+.bag { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+.bag .bag-icon { flex: 0 0 auto; }
+.bag .bag-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--gold, #d4af37); color: #0d0b08; font-size: 10px; font-weight: 600; line-height: 1; letter-spacing: 0; }
+
+/* Tablet and mobile (up to 1100px): the inline nav is hidden, so the hamburger menu takes over.
+   The toggle sits in the header grid (not absolutely positioned) so it lines up with the logo and bag. */
+@media (max-width: 1100px) {
+  .site-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto;
+    align-items: center;
+    column-gap: 12px;
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    overflow: visible;
+  }
+  .site-header .brand { grid-column: 1; grid-row: 1; }
+  .site-header .header-right { grid-column: 2; grid-row: 1; justify-self: end; justify-content: flex-end; align-self: center; padding: 0; min-width: 0; }
+  .header-right .social-icons { display: none !important; }
+
+  .mobile-menu-toggle {
+    position: static;
+    grid-column: 3;
+    grid-row: 1;
+    align-self: center;
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    width: 38px;
+    height: 38px;
+    padding: 8px;
+    margin: 0;
+    background: transparent;
+    border: 1px solid rgba(212, 175, 55, .45);
+    border-radius: 6px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .mobile-menu-toggle span { display: block; width: 100%; height: 2px; background: var(--gold-soft, #d4af37); transition: transform .25s ease, opacity .25s ease; }
+  .mobile-menu-toggle.is-open span:nth-child(1) { transform: translateY(7px) rotate(45deg); }
+  .mobile-menu-toggle.is-open span:nth-child(2) { opacity: 0; }
+  .mobile-menu-toggle.is-open span:nth-child(3) { transform: translateY(-7px) rotate(-45deg); }
+
+  .site-header nav {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 8px 6vw 18px;
+    background: #0d0b08;
+    border: 0;
+    border-top: 1px solid rgba(212, 175, 55, .25);
+    border-radius: 0;
+    box-shadow: 0 18px 30px rgba(0, 0, 0, .45);
+    z-index: 1003;
+  }
+  .site-header nav.mobile-menu-open { display: flex; }
+  .site-header nav a { width: 100%; box-sizing: border-box; font-size: 13px; letter-spacing: .14em; padding: 14px 0; white-space: normal; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+  .site-header nav a:hover { background: transparent; color: var(--gold-soft, #d4af37); }
+  .site-header nav .mobile-menu-extras { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; }
+  .site-header nav .mobile-menu-extras .social-icons { display: flex !important; gap: 10px; }
+  .site-header nav .mobile-menu-extras a { width: 34px; height: 34px; flex: 0 0 34px; display: inline-flex; align-items: center; justify-content: center; border-bottom: 0; padding: 0; }
+}
+
+@media (max-width: 720px) {
+  .site-header { column-gap: 10px; padding-top: 10px; padding-bottom: 10px; }
 }
