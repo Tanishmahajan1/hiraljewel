@@ -736,21 +736,23 @@ function BagPage() {
 
 function AdminLogin() {
   const navigate = useNavigate();
-  const [username, setUsername] = useState('admin');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Skip the form when this browser already has a valid session.
+  useEffect(() => {
+    auth.me().then(() => navigate('/admin/dashboard', { replace: true })).catch(() => { });
+  }, []);
 
   async function submit(e) {
     e.preventDefault();
     setLoading(true);
     setError('');
     try {
-      const data = await api.request('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ username, password })
-      });
-      auth.setToken(data.token);
+      await auth.login(username, password);
+      setPassword('');
       navigate('/admin/dashboard');
     } catch (err) {
       setError(err.message);
@@ -767,8 +769,8 @@ function AdminLogin() {
         <p className="eyebrow">HIRAL JEWELS</p>
         <h1>Admin Login</h1>
         {error && <div className="error">{error}</div>}
-        <label>Username<input value={username} onChange={e => setUsername(e.target.value)} /></label>
-        <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} /></label>
+        <label>Username<input required autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} /></label>
+        <label>Password<input required type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
         <button className="gold-btn" disabled={loading}>{loading ? 'Signing in...' : 'Sign in'}</button>
         {/* <small>Demo: admin / admin123</small> */}
       </form>
@@ -821,6 +823,8 @@ function AdminDashboard() {
   const [editingId, setEditingId] = useState(null);
   const [message, setMessage] = useState('');
   const [imageLoading, setImageLoading] = useState(false);
+  const [admin, setAdmin] = useState(null);
+  const [passwordChangeRequired, setPasswordChangeRequired] = useState(false);
 
   async function handleImageUpload(file) {
     if (!file) return;
@@ -836,25 +840,56 @@ function AdminDashboard() {
     }
   }
 
+  function handleAuthError(err) {
+    if (err?.status === 401) { navigate('/admin', { replace: true }); return true; }
+    if (err?.code === 'PASSWORD_CHANGE_REQUIRED') { setPasswordChangeRequired(true); return true; }
+    return false;
+  }
+
   async function load() {
     try {
+      const me = await auth.me();
+      setAdmin(me.admin);
+      setPasswordChangeRequired(me.passwordChangeRequired);
+      if (me.passwordChangeRequired) return;
       const [p, e] = await Promise.all([
         api.request('/api/products'),
         api.request('/api/enquiries')
       ]);
       setProducts(p);
       setEnquiries(e);
-    } catch {
-      auth.clear();
-      navigate('/admin');
+    } catch (err) {
+      if (!handleAuthError(err)) setMessage(err.message);
     }
   }
 
   useEffect(() => { load(); }, []);
 
-  function logout() {
-    auth.clear();
-    navigate('/admin');
+  async function logout() {
+    try { await auth.logout(); } catch { /* cookie is cleared server-side either way */ }
+    navigate('/admin', { replace: true });
+  }
+
+  if (!admin) {
+    return <div className="admin-shell"><main className="admin-content"><p className="muted">{message || 'Loading…'}</p></main></div>;
+  }
+
+  if (passwordChangeRequired) {
+    return (
+      <div className="admin-shell">
+        <header className="admin-header">
+          <div>
+            <img className="admin-logo" src="/hiral-jewels-logo.png" alt="Hiral Jewels logo" />
+            <div><p className="eyebrow">HIRAL JEWELS</p><h1>Secure your account</h1></div>
+          </div>
+          <div className="admin-actions"><button onClick={logout}>Logout</button></div>
+        </header>
+        <main className="admin-content security-required">
+          <div className="notice">Your current password is a default or easily guessed password. Choose a new password to continue to the dashboard.</div>
+          <ChangePasswordForm username={admin.username} onChanged={() => { setPasswordChangeRequired(false); load(); }} onAuthError={handleAuthError} />
+        </main>
+      </div>
+    );
   }
 
   async function saveProduct(e) {
@@ -870,7 +905,7 @@ function AdminDashboard() {
       setEditingId(null);
       load();
     } catch (err) {
-      setMessage(err.message);
+      if (!handleAuthError(err)) setMessage(err.message);
     }
   }
 
@@ -889,16 +924,20 @@ function AdminDashboard() {
       await api.request(`/api/products/${id}`, { method: 'DELETE' });
       load();
     } catch (err) {
-      setMessage(err.message);
+      if (!handleAuthError(err)) setMessage(err.message);
     }
   }
 
   async function updateStatus(id, status) {
-    await api.request(`/api/enquiries/${id}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status })
-    });
-    load();
+    try {
+      await api.request(`/api/enquiries/${id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status })
+      });
+      load();
+    } catch (err) {
+      if (!handleAuthError(err)) setMessage(err.message);
+    }
   }
 
   return (
@@ -907,7 +946,7 @@ function AdminDashboard() {
         <div>
           <img className="admin-logo" src="/hiral-jewels-logo.png" alt="Hiral Jewels logo" />
           <div><p className="eyebrow">HIRAL JEWELS</p>
-            <h1>Admin Dashboard</h1></div>
+            <h1>Admin Dashboard</h1><span className="muted">Signed in as {admin.username}</span></div>
         </div>
         <div className="admin-actions">
           <Link to="/">View Store</Link>
@@ -1031,8 +1070,114 @@ function AdminDashboard() {
             </div>
           ))}
         </section>
+
+        <SecurityPanel username={admin.username} onAuthError={handleAuthError} onSignedOut={() => navigate('/admin', { replace: true })} />
       </main>
     </div>
+  );
+}
+
+function ChangePasswordForm({ username, onChanged, onAuthError }) {
+  const [form, setForm] = useState({ current: '', next: '', confirm: '' });
+  const [status, setStatus] = useState({ type: '', text: '' });
+  const [saving, setSaving] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    if (form.next !== form.confirm) return setStatus({ type: 'error', text: 'The new passwords do not match.' });
+    setSaving(true);
+    setStatus({ type: '', text: '' });
+    try {
+      const data = await auth.changePassword(form.current, form.next);
+      setForm({ current: '', next: '', confirm: '' });
+      setStatus({ type: 'notice', text: data.message });
+      onChanged?.();
+    } catch (err) {
+      if (!onAuthError?.(err)) setStatus({ type: 'error', text: err.message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="panel product-form security-form" onSubmit={submit}>
+      <div className="panel-heading"><div><p className="eyebrow">ACCOUNT</p><h2>Change password</h2></div></div>
+      {status.text && <div className={status.type}>{status.text}</div>}
+      <input type="text" autoComplete="username" value={username} readOnly hidden />
+      <label>Current password<input required type="password" autoComplete="current-password" value={form.current} onChange={e => setForm({ ...form, current: e.target.value })} /></label>
+      <label>New password<input required type="password" autoComplete="new-password" minLength={10} maxLength={128} value={form.next} onChange={e => setForm({ ...form, next: e.target.value })} /></label>
+      <label>Confirm new password<input required type="password" autoComplete="new-password" value={form.confirm} onChange={e => setForm({ ...form, confirm: e.target.value })} /></label>
+      <small className="muted">At least 10 characters, mixing letters with numbers or symbols. Changing it signs out every other device.</small>
+      <button className="gold-btn" disabled={saving}>{saving ? 'Saving…' : 'Update password'}</button>
+    </form>
+  );
+}
+
+function describeDevice(ua = '') {
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad|iPod/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : 'Unknown device';
+  return `${browser} on ${os}`;
+}
+
+function SecurityPanel({ username, onAuthError, onSignedOut }) {
+  const [sessions, setSessions] = useState([]);
+  const [error, setError] = useState('');
+
+  async function loadSessions() {
+    try { setSessions(await auth.sessions()); setError(''); }
+    catch (err) { if (!onAuthError(err)) setError(err.message); }
+  }
+  useEffect(() => { loadSessions(); }, []);
+
+  async function revoke(session) {
+    try {
+      await auth.revokeSession(session.id);
+      if (session.current) return onSignedOut();
+      loadSessions();
+    } catch (err) { if (!onAuthError(err)) setError(err.message); }
+  }
+
+  async function revokeOthers() {
+    try {
+      await Promise.all(sessions.filter(s => !s.current).map(s => auth.revokeSession(s.id)));
+      loadSessions();
+    } catch (err) { if (!onAuthError(err)) setError(err.message); }
+  }
+
+  async function logoutEverywhere() {
+    if (!window.confirm('Sign out on every device, including this one?')) return;
+    try { await auth.logoutAll(); } catch { /* fall through to sign-in page */ }
+    onSignedOut();
+  }
+
+  const time = value => new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+
+  return (
+    <section className="admin-grid security-grid">
+      <ChangePasswordForm username={username} onChanged={loadSessions} onAuthError={onAuthError} />
+      <section className="panel">
+        <div className="panel-heading">
+          <div><p className="eyebrow">SECURITY</p><h2>Active sessions</h2></div>
+        </div>
+        {error && <div className="error">{error}</div>}
+        <div className="admin-list">
+          {sessions.map(s => (
+            <div className="session-row" key={s.id}>
+              <div>
+                <b>{describeDevice(s.userAgent)}{s.current && <em className="session-current"> · This device</em>}</b>
+                <span>Signed in {time(s.createdAt)} · Last active {time(s.lastSeenAt)}</span>
+                <small>IP {s.ip || 'unknown'} · Expires {time(s.expiresAt)}</small>
+              </div>
+              <button className="danger" onClick={() => revoke(s)}>{s.current ? 'Sign out' : 'Revoke'}</button>
+            </div>
+          ))}
+        </div>
+        <div className="session-actions">
+          <button disabled={sessions.filter(s => !s.current).length === 0} onClick={revokeOthers}>Sign out other devices</button>
+          <button className="danger" onClick={logoutEverywhere}>Sign out everywhere</button>
+        </div>
+      </section>
+    </section>
   );
 }
 
