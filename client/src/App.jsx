@@ -164,7 +164,7 @@ function Storefront() {
           <a href="#collection" onClick={closeMenu}>Collection</a>
           <a href="#story" onClick={closeMenu}>Our Story</a>
           <Link to="/contact" onClick={closeMenu}>Contact</Link>
-          <Link to="/admin" onClick={closeMenu}>Admin</Link>
+          {/* <Link to="/admin" onClick={closeMenu}>Admin</Link> */}
           <Link to="/bag" onClick={closeMenu}>Bag</Link>
           <div className="mobile-menu-extras"><SocialIcons compact /></div>
         </nav>
