@@ -81,7 +81,13 @@ function BagLink() {
     window.addEventListener('hiral-bag-updated', update);
     return () => window.removeEventListener('hiral-bag-updated', update);
   }, []);
-  return <Link className="bag" to="/bag">Bag ({count})</Link>;
+  return (
+    <Link className="bag" to="/bag" aria-label={`Shopping bag, ${count} item${count === 1 ? '' : 's'}`}>
+      <svg className="bag-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 12H6.2L5 8z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>
+      <span className="bag-label">Bag</span>
+      <span className="bag-count">{count}</span>
+    </Link>
+  );
 }
 
 function MetalTicker() {
